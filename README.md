@@ -1,3 +1,51 @@
+DROP TABLE IF EXISTS etl_prepared;
+CREATE TEMP TABLE etl_prepared AS
+WITH normalized AS (
+    SELECT
+        src,
+        line_no,
+        upper(btrim(code_text)) AS entity_code,
+        CASE
+            WHEN src = 'A' THEN
+                split_part(btrim(date_text), '.', 3) || '-' ||
+                split_part(btrim(date_text), '.', 2) || '-' ||
+                split_part(btrim(date_text), '.', 1)
+            ELSE btrim(date_text)
+        END AS iso_date,
+        CASE
+            WHEN NULLIF(btrim(amount_text), '') IS NULL THEN NULL
+            WHEN src = 'B' THEN replace(btrim(amount_text), ',', '.')::numeric / 60
+            ELSE replace(btrim(amount_text), ',', '.')::numeric
+        END AS amount_val,
+        CASE
+            WHEN src = 'A' AND btrim(status_text) IN ('принята', 'выполнена') THEN btrim(status_text)
+            WHEN src = 'B' AND btrim(status_text) = 'OPEN' THEN 'принята'
+            WHEN src = 'B' AND btrim(status_text) = 'DONE' THEN 'выполнена'
+            ELSE NULL
+        END AS state_val
+    FROM etl_raw
+),
+validated AS (
+    SELECT
+        src,
+        line_no,
+        entity_code,
+        pg_temp.etl_iso_date(iso_date) AS event_date,
+        amount_val AS amount,
+        state_val AS state,
+        CASE
+            WHEN pg_temp.etl_iso_date(iso_date) IS NULL THEN 'bad_date'
+            WHEN amount_val IS NULL THEN 'missing_amount'
+            WHEN amount_val <= 0 THEN 'nonpositive_amount'
+            WHEN state_val IS NULL THEN 'unknown_status'
+            ELSE NULL
+        END AS reason
+    FROM normalized
+)
+SELECT src, line_no, entity_code, event_date, amount, state, reason
+FROM validated;
+
+SELECT * FROM etl_prepared ORDER BY entity_code, src, line_no;
 -- ============================================================================
 -- ШАГ 1. Две таблицы в разных схемах и заполнение исходными данными (Вариант 15)
 -- ============================================================================
