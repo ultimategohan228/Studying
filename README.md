@@ -1,135 +1,237 @@
 -- ============================================================================
--- ВТОРАЯ ЧАСТЬ: ИНДИВИДУАЛЬНАЯ ПРЕДМЕТНАЯ ОБЛАСТЬ (ИГРОВАЯ ВСЕЛЕННАЯ)
+-- ШАГ 1. Две таблицы в разных схемах и заполнение исходными данными (Вариант 15)
 -- ============================================================================
--- Содержательные термины:
--- 1. Участники -> Игроки (player): player_id, username
--- 2. Объекты -> Предметы (item): item_id, item_name
--- 3. Действия -> Покупки (player_item): player_item_id, player_id, item_id, quantity
---
--- Назначение объектов X и Y:
--- Выбранный объект X: Предмет 'Sword' (item_id = 3) -> Множество игроков А
--- Выбранный объект Y: Предмет 'Health Potion' (item_id = 6) -> Множество игроков B
--- ============================================================================
+-- Примечание: если работаете в общей учебной БД, добавьте суффикс к etl_a и etl_b.
+DROP SCHEMA IF EXISTS etl_a CASCADE;
+DROP SCHEMA IF EXISTS etl_b CASCADE;
 
--- Запрос 1. Выберите конкретный тип объекта и числовую границу стоимости (в нашем случае - количества). 
--- Получите все атрибуты объектов этого типа со стоимостью (количеством) не выше указанной границы.
--- РА: σ[item_id = 1 AND quantity <= 5000](player_item)
--- Прогноз: Строки с player_item_id = 1 (quantity=1500) и player_item_id = 5 (quantity=50). Строка 33 (7777) отсеется.
-SELECT player_item_id, player_id, item_id, quantity
-FROM player_item
-WHERE item_id = 1 AND quantity <= 5000;
+CREATE SCHEMA etl_a;
+CREATE SCHEMA etl_b;
 
+CREATE TABLE etl_a.records (
+    line_no     integer PRIMARY KEY,
+    code_text   text NOT NULL,
+    date_text   text NOT NULL,
+    amount_text text,
+    status_text text NOT NULL
+);
 
--- Запрос 2. Получите перечень типов объектов без повторений (в нашей схеме - уникальные имена предметов).
--- РА: π[item_name](item)
--- Прогноз: 11 строк с уникальными названиями предметов (Gold, Diamond, Sword и т.д.)
-SELECT DISTINCT item_name
-FROM item;
+CREATE TABLE etl_b.records (
+    LIKE etl_a.records INCLUDING ALL
+);
 
+-- Заполнение источника A (6 строк, единицы: минуты, статусы: принята / выполнена)
+INSERT INTO etl_a.records (line_no, code_text, date_text, amount_text, status_text) VALUES
+(1, ' gs-01 ', '10.11.2026', '10', 'выполнена'),
+(2, 'GS-01',   '10.11.2026', '10', 'выполнена'),
+(3, 'GS-02',   '10.11.2026', '20', 'принята'),
+(4, 'GS-03',   '11.11.2026', '45', 'принята'),
+(5, 'GS-04',   '11.11.2026', ' ',  'принята'),
+(6, 'GS-05',   '31.11.2026', '10', 'принята');
 
--- Запрос 3. Получите журнал действий: ид_действия, наименование участника, название объекта, дата_действия (количество).
--- РА: π[player_item_id, username, item_name, quantity](player_item ⋈ player ⋈ item)
--- Прогноз: 35 строк, содержащих читаемые никнеймы и названия предметов вместо числовых внешних ключей.
-SELECT pi.player_item_id, p.username, i.item_name, pi.quantity
-FROM player_item pi
-JOIN player p ON pi.player_id = p.player_id
-JOIN item i ON pi.item_id = i.item_id;
-
-
--- Запрос 4. Выберите категорию участников (игроки с количеством предметов > 10) и тип объектов (Мечи, item_id=3). 
--- Найдите участников этой категории, совершавших действия с объектами указанного типа. Выведите идентификатор и наименование без повторений.
--- РА: π[player_id, username](σ[quantity > 10 AND item_id = 3](player ⋈ player_item))
--- Прогноз: 0 строк (В нашей базе игроки с мечами (id=3) имеют количество ровно 1, условие quantity > 10 отсечет их).
-SELECT DISTINCT p.player_id, p.username
-FROM player p
-JOIN player_item pi ON p.player_id = pi.player_id
-WHERE pi.quantity > 10 AND pi.item_id = 3;
-
-
--- Запрос 5. Объединение. Найдите участников, которые совершали действия с X или Y, включая тех, кто связан с обоими объектами. Используйте A ∪ B и UNION.
--- Множество А (брали Меч): player_id = 1, 7, 9
--- Множество B (брали Зелье здоровья): player_id = 1, 2, 5, 7, 9, 10
--- РА: π[player_id](σ[item_id=3](player_item)) ∪ π[player_id](σ[item_id=6](player_item))
--- Прогноз: Уникальный список ID игроков, купивших Меч или Зелье: 1, 2, 5, 7, 9, 10.
-SELECT player_id FROM player_item WHERE item_id = 3
-UNION
-SELECT player_id FROM player_item WHERE item_id = 6;
-
-
--- Запрос 6. Пересечение. Найдите участников, которые совершали действия с X и совершали действия с Y, возможно в разные даты. Используйте A ∩ B и INTERSECT.
--- РА: π[player_id](σ[item_id=3](player_item)) ∩ π[player_id](σ[item_id=6](player_item))
--- Прогноз: Игроки, которые купили ОБА предмета одновременно: 1, 7, 9.
-SELECT player_id FROM player_item WHERE item_id = 3
-INTERSECT
-SELECT player_id FROM player_item WHERE item_id = 6;
-
-
--- Запрос 7. Разность. Найдите участников, которые совершали действия с X, но не Y. Используйте A − B и EXCEPT.
--- РА: π[player_id](σ[item_id=3](player_item)) - π[player_id](σ[item_id=6](player_item))
--- Прогноз: Из множества А {1,7,9} вычитаем множество B {1,2,5,7,9,10}. Результат: пустое множество (0 строк).
-SELECT player_id FROM player_item WHERE item_id = 3
-EXCEPT
-SELECT player_id FROM player_item WHERE item_id = 6;
-
-
--- Запрос 8. Отсутствие взаимодействий. Найдите участников, для которых нет ни одной записи в третьей таблице. Используйте разность всех идентификаторов из первой таблицы и идентификаторов из третьей таблицы; в SQL примените EXCEPT.
--- РА: π[player_id](player) - π[player_id](player_item)
--- Прогноз: Все игроки совершали покупки, однако игрок с player_id = 6 (PiccoloAuraFarmer) не совершал покупок Gold (item_id=1), но у него есть другие предметы. Проверим абсолютное отсутствие в player_item.
--- В наших INSERT-данных абсолютно все 10 игроков имеют хотя бы одну запись в player_item. Результат: 0 строк (пусто).
-SELECT player_id FROM player
-EXCEPT
-SELECT player_id FROM player_item;
+-- Заполнение источника B (5 строк, единицы: секунды = минуты * 60, статусы: OPEN / DONE)
+INSERT INTO etl_b.records (line_no, code_text, date_text, amount_text, status_text) VALUES
+(1, 'GS-01', '2026-11-10', '600',  'DONE'),
+(2, 'GS-02', '2026-11-10', '1200', 'DONE'),
+(3, 'GS-06', '2026-11-11', '600',  'OTHER'),
+(4, 'GS-07', '2026-11-11', '1800', 'OPEN'),
+(5, 'GS-08', '2026-11-11', '-600', 'OPEN');
 
 
 -- ============================================================================
--- ДВА ОБЯЗАТЕЛЬНЫХ КОРОТКИХ ИССЛЕДОВАНИЯ
+-- ШАГ 2. Извлечение и первичный анализ
 -- ============================================================================
+DROP TABLE IF EXISTS etl_raw;
+CREATE TEMP TABLE etl_raw AS
+SELECT 'A'::text AS src, line_no, code_text, date_text, amount_text, status_text
+FROM etl_a.records
+UNION ALL
+SELECT 'B'::text AS src, line_no, code_text, date_text, amount_text, status_text
+FROM etl_b.records;
 
--- Исследование 1. Повторы. 
--- Выполнение SQL-запроса 2 без DISTINCT:
-SELECT item_name FROM item;
--- Выполнение SQL-запроса 2 с DISTINCT:
-SELECT DISTINCT item_name FROM item;
--- Объяснение: В таблице item все 11 названий предметов уникальны, поэтому оба запроса вернут одинаковое количество строк (11). 
--- Однако, если бы имена повторялись, вариант БЕЗ DISTINCT вернул бы мультимножество (bag), а вариант С DISTINCT строго соответствует операции проекции (π) реляционной алгебры, работающей исключительно с математическими множествами без дубликатов.
+-- Проверка 2.1: Сколько строк пришло из каждого источника (ожидается A=6, B=5)
+SELECT src, count(*) AS row_count
+FROM etl_raw
+GROUP BY src
+ORDER BY src;
 
+-- Проверка 2.2: Где пропущено числовое значение (ожидается A:5)
+SELECT src, line_no, code_text, amount_text
+FROM etl_raw
+WHERE NULLIF(btrim(amount_text), '') IS NULL;
 
--- Исследование 2. Произведение и соединение.
--- Выберем 2 строки из первой таблицы (player_id IN (1, 2)) и 3 строки из третьей (player_item_id IN (1, 2, 5))
--- Прогноз числа строк Декартова произведения: 2 * 3 = 6 строк.
+-- Проверка 2.3: Какие статусы встречаются в каждом источнике
+SELECT DISTINCT src, status_text
+FROM etl_raw
+ORDER BY src, status_text;
 
--- Часть А: Выражение алгебры (player × player_item) и выполнение CROSS JOIN:
-SELECT p.player_id, p.username, pi.player_item_id, pi.player_id AS item_owner_id
-FROM (SELECT * FROM player WHERE player_id IN (1, 2)) p
-CROSS JOIN (SELECT * FROM player_item WHERE player_item_id IN (1, 2, 5)) pi;
--- Результат: Получено ровно 6 строк. Комбинируются все варианты, включая логически неверные.
-
--- Часть Б: Добавление условия равенства связанных идентификаторов:
-SELECT p.player_id, p.username, pi.player_item_id, pi.player_id AS item_owner_id
-FROM (SELECT * FROM player WHERE player_id IN (1, 2)) p
-CROSS JOIN (SELECT * FROM player_item WHERE player_item_id IN (1, 2, 5)) pi
-WHERE p.player_id = pi.player_id;
--- Объяснение изменения: Результат сократился с 6 строк до 3 строк. 
--- Условию фильтрации подошли только строки, где реальный владелец предмета совпал с игроком слева (Иванов связался со своими вещами id=1 и id=2, а GooGooGaGa связался со своей вещью id=5). Лишние декартовы комбинации отсеялись.
+-- Проверка 2.4: Повторяющиеся коды после нормализации (ожидаются GS-01 и GS-02)
+SELECT *
+FROM etl_raw
+WHERE upper(btrim(code_text)) IN (
+    SELECT upper(btrim(code_text))
+    FROM etl_raw
+    GROUP BY upper(btrim(code_text))
+    HAVING count(*) > 1
+)
+ORDER BY upper(btrim(code_text)), src, line_no;
 
 
 -- ============================================================================
--- ДОПОЛНИТЕЛЬНОЕ ЗАДАНИЕ (Логика условия «с каждым»)
+-- ШАГ 3. Преобразование и проверка
 -- ============================================================================
--- Множество объектов (предметов) второй таблицы: М = {'Sword' (id=3), 'Health Potion' (id=6)}
--- Логика "Хотя бы с одним" (Запрос 5 / UNION): Игрок должен купить или 3, или 6. Результат: 1, 2, 5, 7, 9, 10.
--- Логика "С каждым" (Деление отношений / INTERSECT): Игрок обязан купить И 3, И 6. Результат: 1, 7, 9.
---
--- Реализация схемы деления отношений через проекцию, произведение и разность на SQL (эквивалент деления P ÷ M):
-SELECT player_id FROM player
-EXCEPT
-SELECT player_id FROM (
-    -- Идеальные комбинации "все должны были купить всё из множества М"
-    (SELECT p.player_id, i.item_id 
-     FROM player p 
-     CROSS JOIN (SELECT item_id FROM item WHERE item_id IN (3, 6)) i)
-    EXCEPT
-    -- Минус реальные факты покупок
-    (SELECT player_id, item_id FROM player_item)
-) as missing_purchases;
--- Результат: выведет ID игроков 1, 7, 9, у которых нет "пропущенных" покупок из целевого набора.
+-- Вспомогательная функция безопасного разбора даты (работает во всех версиях PostgreSQL)
+CREATE OR REPLACE FUNCTION pg_temp.etl_iso_date(value_text text)
+RETURNS date
+LANGUAGE plpgsql
+STRICT
+AS $function$
+BEGIN
+    IF value_text !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN
+        RETURN NULL;
+    END IF;
+    RETURN value_text::date;
+EXCEPTION
+    WHEN invalid_datetime_format OR datetime_field_overflow THEN
+        RETURN NULL;
+END;
+$function$;
+
+DROP TABLE IF EXISTS etl_prepared;
+CREATE TEMP TABLE etl_prepared AS
+WITH normalized AS (
+    SELECT
+        src,
+        line_no,
+        upper(btrim(code_text)) AS entity_code,
+        CASE
+            WHEN src = 'A' THEN
+                split_part(btrim(date_text), '.', 3) || '-' ||
+                split_part(btrim(date_text), '.', 2) || '-' ||
+                split_part(btrim(date_text), '.', 1)
+            ELSE btrim(date_text)
+        END AS iso_date,
+        CASE
+            WHEN NULLIF(btrim(amount_text), '') IS NULL THEN NULL
+            WHEN src = 'B' THEN replace(btrim(amount_text), ',', '.')::numeric / 60
+            ELSE replace(btrim(amount_text), ',', '.')::numeric
+        END AS amount_val,
+        CASE
+            WHEN src = 'A' AND btrim(status_text) IN ('принята', 'выполнена') THEN btrim(status_text)
+            WHEN src = 'B' AND btrim(status_text) = 'OPEN' THEN 'принята'
+            WHEN src = 'B' AND btrim(status_text) = 'DONE' THEN 'выполнена'
+            ELSE NULL
+        END AS state_val
+    FROM etl_raw
+),
+validated AS (
+    SELECT
+        src,
+        line_no,
+        entity_code,
+        pg_temp.etl_iso_date(iso_date) AS event_date,
+        amount_val AS amount,
+        state_val AS state,
+        CASE
+            WHEN pg_temp.etl_iso_date(iso_date) IS NULL THEN 'bad_date'
+            WHEN amount_val IS NULL THEN 'missing_amount'
+            WHEN amount_val  0),
+    state       text NOT NULL,
+    src         text NOT NULL,
+    line_no     integer NOT NULL
+);
+
+DROP TABLE IF EXISTS etl_log;
+CREATE TEMP TABLE etl_log (
+    src         text NOT NULL,
+    line_no     integer NOT NULL,
+    entity_code text NOT NULL,
+    outcome     text NOT NULL
+        CHECK (outcome IN ('ready', 'duplicate', 'superseded', 'invalid')),
+    reason      text,
+    PRIMARY KEY (src, line_no),
+    CHECK ((outcome = 'invalid' AND reason IS NOT NULL) OR
+           (outcome <> 'invalid' AND reason IS NULL))
+);
+
+-- Первая транзакция загрузки
+BEGIN;
+
+INSERT INTO etl_result (entity_code, event_date, amount, state, src, line_no)
+SELECT entity_code, event_date, amount, state, src, line_no
+FROM etl_selected
+ON CONFLICT (entity_code) DO NOTHING;
+
+INSERT INTO etl_log (src, line_no, entity_code, outcome, reason)
+SELECT
+    p.src,
+    p.line_no,
+    p.entity_code,
+    CASE
+        WHEN p.reason IS NOT NULL THEN 'invalid'
+        WHEN p.src = s.src AND p.line_no = s.line_no THEN 'ready'
+        WHEN p.event_date = s.event_date
+         AND p.amount = s.amount
+         AND p.state = s.state THEN 'duplicate'
+        ELSE 'superseded'
+    END AS outcome,
+    p.reason
+FROM etl_prepared p
+LEFT JOIN etl_selected s ON s.entity_code = p.entity_code
+ON CONFLICT (src, line_no) DO NOTHING;
+
+COMMIT;
+
+-- Повторная транзакция загрузки (проверка защиты от дублей при повторном запуске)
+BEGIN;
+
+INSERT INTO etl_result (entity_code, event_date, amount, state, src, line_no)
+SELECT entity_code, event_date, amount, state, src, line_no
+FROM etl_selected
+ON CONFLICT (entity_code) DO NOTHING;
+
+INSERT INTO etl_log (src, line_no, entity_code, outcome, reason)
+SELECT
+    p.src,
+    p.line_no,
+    p.entity_code,
+    CASE
+        WHEN p.reason IS NOT NULL THEN 'invalid'
+        WHEN p.src = s.src AND p.line_no = s.line_no THEN 'ready'
+        WHEN p.event_date = s.event_date
+         AND p.amount = s.amount
+         AND p.state = s.state THEN 'duplicate'
+        ELSE 'superseded'
+    END AS outcome,
+    p.reason
+FROM etl_prepared p
+LEFT JOIN etl_selected s ON s.entity_code = p.entity_code
+ON CONFLICT (src, line_no) DO NOTHING;
+
+COMMIT;
+
+-- ============================================================================
+-- КОНТРОЛЬНЫЕ ЗАПРОСЫ ДЛЯ ПРОВЕРКИ
+-- ============================================================================
+-- 1. Итоговый реестр (ожидается 4 строки: GS-01, GS-02, GS-03, GS-07)
+SELECT entity_code, event_date, amount, state, src, line_no
+FROM etl_result
+ORDER BY entity_code;
+
+-- 2. Контрольная сумма (ожидается result_rows = 4, check_total = 105)
+SELECT count(*) AS result_rows, sum(amount) AS check_total
+FROM etl_result;
+
+-- 3. Сводка по журналу (duplicate=2, invalid=4, ready=4, superseded=1)
+SELECT outcome, count(*) AS row_count
+FROM etl_log
+GROUP BY outcome
+ORDER BY outcome;
+
+-- 4. Отклонённые строки с причинами
+SELECT r.src, r.line_no, r.code_text, r.date_text,
+       r.amount_text, r.status_text, l.reason
+FROM etl_raw r
+JOIN etl_log l USING (src, line_no)
+WHERE l.outcome = 'invalid'
+ORDER BY r.src, r.line_no;
